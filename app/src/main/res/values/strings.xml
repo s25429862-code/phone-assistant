@@ -1,0 +1,3 @@
+<resources>
+    <string name="service_description">Lets My Assistant read the screen and tap, type and scroll while it does a task you asked for. Screen text is sent to Google Gemini. Password fields are skipped.</string>
+</resources>

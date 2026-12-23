@@ -1,7 +1,11 @@
 package com.example.assistant
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.text.InputType
 import android.view.WindowInsets
 import android.widget.Button
@@ -9,55 +13,37 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONArray
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlin.concurrent.thread
 
-// Tried in order. The next one is used if a model is busy.
-private val MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+private const val VOICE = 1
 
 class MainActivity : Activity() {
+    private lateinit var keyBox: EditText
+    private lateinit var commandBox: EditText
+    private lateinit var status: TextView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
 
         // The key is typed on the phone and saved only there.
-        val keyBox = EditText(this).apply {
+        keyBox = EditText(this).apply {
             hint = "Paste your Gemini API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.getString("key", ""))
         }
-        val commandBox = EditText(this).apply { hint = "Ask me something" }
-        val send = Button(this).apply { text = "Send" }
-        val reply = TextView(this).apply {
-            textSize = 18f
-            setTextIsSelectable(true)
+        commandBox = EditText(this).apply { hint = "Tell me what to do" }
+        status = TextView(this).apply { textSize = 16f }
+        val go = Button(this).apply {
+            text = "Do it"
+            setOnClickListener { start() }
         }
-
-        send.setOnClickListener {
-            val key = keyBox.text.toString().trim()
-            val question = commandBox.text.toString().trim()
-            if (key.isEmpty() || question.isEmpty()) {
-                reply.text = "Add your key and type a question."
-                return@setOnClickListener
-            }
-            prefs.edit().putString("key", key).apply()
-            send.isEnabled = false
-            reply.text = "Thinking..."
-            // Internet calls must run off the main thread.
-            thread {
-                val answer = try {
-                    askGemini(key, question)
-                } catch (e: Exception) {
-                    "Error: ${e.message}"
-                }
-                runOnUiThread {
-                    reply.text = answer
-                    send.isEnabled = true
-                }
-            }
+        val speak = Button(this).apply {
+            text = "🎤 Speak"
+            setOnClickListener { listen() }
+        }
+        val enable = Button(this).apply {
+            text = "Turn on screen control"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
 
         val column = LinearLayout(this).apply {
@@ -65,61 +51,54 @@ class MainActivity : Activity() {
             setPadding(48, 48, 48, 48)
             addView(keyBox)
             addView(commandBox)
-            addView(send)
-            addView(reply)
+            addView(go)
+            addView(speak)
+            addView(enable)
+            addView(status)
         }
-        val screen = ScrollView(this).apply {
+        setContentView(ScrollView(this).apply {
             addView(column)
             // Keep content clear of the status bar and keyboard.
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
-                )
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
-        }
-        setContentView(screen)
+        })
     }
 
-    private fun askGemini(key: String, question: String): String {
-        for (model in MODELS) {
-            val (code, answer) = askModel(model, key, question)
-            // 429 = limit reached, 503 = too busy.
-            if (code != 429 && code != 503) return answer
+    private fun start() {
+        val key = keyBox.text.toString().trim()
+        val task = commandBox.text.toString().trim()
+        val service = AssistantService.instance
+        status.text = when {
+            key.isEmpty() || task.isEmpty() -> "Add your key and a command."
+            service == null -> "Turn on screen control first."
+            else -> {
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("key", key).apply()
+                service.run(key, task)
+                // Go back to whatever was on screen before this app.
+                moveTaskToBack(true)
+                ""
+            }
         }
-        return "Google's free models are busy or you've hit the free limit. Wait a few minutes and try again."
     }
 
-    private fun askModel(model: String, key: String, question: String): Pair<Int, String> {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-        val body = JSONObject().put(
-            "contents",
-            JSONArray().put(
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", question)))
-            )
-        )
-        val connection = url.openConnection() as HttpURLConnection
+    private fun listen() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 120_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("x-goog-api-key", key)
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) return code to "Error $code: $text"
-
-            val parts = JSONObject(text).getJSONArray("candidates")
-                .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-            return code to (0 until parts.length())
-                .joinToString("") { parts.getJSONObject(it).optString("text") }
-        } finally {
-            connection.disconnect()
+            startActivityForResult(intent, VOICE)
+        } catch (e: ActivityNotFoundException) {
+            status.text = "No voice input app found on this phone."
         }
+    }
+
+    @Deprecated("Simple way to get the speech result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != VOICE || resultCode != RESULT_OK) return
+        val heard = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+        // Show what was heard, so you can check it before pressing "Do it".
+        commandBox.setText(heard)
     }
 }
