@@ -23,5 +23,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk assistant.apk
+          zip assistant.zip assistant.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest assistant.apk --title "Latest build" --notes "Built from $GITHUB_SHA" --target "$GITHUB_SHA"
+          gh release create latest assistant.apk assistant.zip --title "Latest build" --notes "Built from $GITHUB_SHA" --target "$GITHUB_SHA"
