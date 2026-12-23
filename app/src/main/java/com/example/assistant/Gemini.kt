@@ -4,6 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object Gemini {
     // Tried in order. The next one is used if a model is busy.
@@ -11,10 +14,43 @@ object Gemini {
 
     /** Returns the model's JSON reply, or throws with a readable message. */
     fun ask(key: String, instructions: String, prompt: String): JSONObject {
+        val body = JSONObject()
+            .put("systemInstruction", textPart(instructions))
+            .put("contents", JSONArray().put(textPart(prompt)))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+        val text = send(key, body)
+        return JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+    }
+
+    /** Answers a question in plain words. Uses Google Search when the key allows it. */
+    fun chat(key: String, past: List<Pair<String, String>>, question: String): String {
+        val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.US).format(Date())
+        val contents = JSONArray()
+        for ((asked, replied) in past) {
+            contents.put(textPart(asked).put("role", "user"))
+            contents.put(textPart(replied).put("role", "model"))
+        }
+        contents.put(textPart(question).put("role", "user"))
+        val body = JSONObject()
+            .put("systemInstruction", textPart(
+                "You are a voice assistant. Answer in a few short sentences of plain text, " +
+                    "because the answer is read aloud. If you are not sure, say so. " +
+                    "You cannot control the phone from here. It is now $now."))
+            .put("contents", contents)
+        val searching = JSONObject(body.toString())
+            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        return try {
+            send(key, searching)
+        } catch (e: RuntimeException) {
+            send(key, body) // Search may not be available, so try without it.
+        }.trim()
+    }
+
+    private fun send(key: String, body: JSONObject): String {
         var problem = "No reply"
         for (model in MODELS) {
             try {
-                val (code, text) = post(model, key, instructions, prompt)
+                val (code, text) = post(model, key, body)
                 if (code in 200..299) return parse(text)
                 problem = "Error $code from Google"
                 // Only limits and server trouble are worth trying elsewhere.
@@ -29,20 +65,15 @@ object Gemini {
     private fun textPart(text: String) =
         JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))
 
-    private fun parse(response: String): JSONObject {
+    private fun parse(response: String): String {
         val parts = JSONObject(response).getJSONArray("candidates")
             .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-        val text = (0 until parts.length())
+        return (0 until parts.length())
             .joinToString("") { parts.getJSONObject(it).optString("text") }
-        return JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
     }
 
-    private fun post(model: String, key: String, instructions: String, prompt: String): Pair<Int, String> {
+    private fun post(model: String, key: String, body: JSONObject): Pair<Int, String> {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-        val body = JSONObject()
-            .put("systemInstruction", textPart(instructions))
-            .put("contents", JSONArray().put(textPart(prompt)))
-            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         val connection = url.openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.connectTimeout = 15_000
