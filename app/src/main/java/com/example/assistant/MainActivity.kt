@@ -15,7 +15,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-private const val MODEL = "gemini-3.5-flash-lite"
+// Tried in order. The next one is used if a model is busy.
+private val MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash")
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,7 +83,16 @@ class MainActivity : Activity() {
     }
 
     private fun askGemini(key: String, question: String): String {
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
+        for (model in MODELS) {
+            val (code, answer) = askModel(model, key, question)
+            // 429 = limit reached, 503 = too busy.
+            if (code != 429 && code != 503) return answer
+        }
+        return "Google's free models are busy or you've hit the free limit. Wait a few minutes and try again."
+    }
+
+    private fun askModel(model: String, key: String, question: String): Pair<Int, String> {
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
         val body = JSONObject().put(
             "contents",
             JSONArray().put(
@@ -102,11 +112,11 @@ class MainActivity : Activity() {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) return "Error $code: $text"
+            if (code !in 200..299) return code to "Error $code: $text"
 
             val parts = JSONObject(text).getJSONArray("candidates")
                 .getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-            return (0 until parts.length())
+            return code to (0 until parts.length())
                 .joinToString("") { parts.getJSONObject(it).optString("text") }
         } finally {
             connection.disconnect()
