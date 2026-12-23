@@ -10,8 +10,11 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -60,19 +63,27 @@ class AssistantService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: View? = null
     private var speech: TextToSpeech? = null
+    private var mic: View? = null
+    private var micX = 20
+    private var micY = 600
+    @Volatile private var lastChange = 0L
     @Volatile private var current: AtomicBoolean? = null
 
     override fun onServiceConnected() {
         instance = this
         speech = TextToSpeech(this) {}
+        showMic()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastChange = SystemClock.uptimeMillis()
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
         current?.set(false)
         hide()
+        hideMic()
         speech?.shutdown()
         instance = null
         super.onDestroy()
@@ -82,7 +93,9 @@ class AssistantService : AccessibilityService() {
         current?.set(false)
         val running = AtomicBoolean(true)
         current = running
-        showWorking(running)
+        speech?.stop()
+        hideMic()
+        showWorking(running, "Heard: $task")
         thread {
             val result = try {
                 loop(key, task, running)
@@ -95,7 +108,9 @@ class AssistantService : AccessibilityService() {
 
     private fun loop(key: String, task: String, running: AtomicBoolean): String {
         val history = mutableListOf<String>()
-        Thread.sleep(1200) // Let our own app get out of the way.
+        Thread.sleep(400) // Let our own screen get out of the way.
+        settle()
+        quickAction(task)?.let { return it }
         repeat(MAX_STEPS) {
             if (!running.get()) return "Stopped."
             val root = rootInActiveWindow
@@ -109,7 +124,7 @@ class AssistantService : AccessibilityService() {
 
             val step = Gemini.ask(key, INSTRUCTIONS,
                 "Task: $task\nSteps so far:\n${history.joinToString("\n")}\n" +
-                    "Current app: $app\nScreen:\n${screen.take(12000)}")
+                    "Current app: $app\nScreen:\n${screen.take(8000)}")
             if (!running.get()) return "Stopped."
 
             val action = step.optString("action")
@@ -127,9 +142,31 @@ class AssistantService : AccessibilityService() {
 
             val ok = perform(action, node, text)
             history.add("$action \"$label\" $text -> ${if (ok) "ok" else "failed"}")
-            Thread.sleep(1500)
+            if (action == "open_app" || action == "wait") Thread.sleep(700)
+            settle()
         }
         return "I stopped after $MAX_STEPS steps. Try a smaller task."
+    }
+
+    /** Waits until the screen stops changing, up to 2 seconds. */
+    private fun settle() {
+        val start = SystemClock.uptimeMillis()
+        Thread.sleep(250)
+        while (SystemClock.uptimeMillis() - lastChange < 300 &&
+            SystemClock.uptimeMillis() - start < 2000) Thread.sleep(50)
+    }
+
+    /** Simple commands run at once, without asking the AI. */
+    private fun quickAction(task: String): String? {
+        val command = task.trim().lowercase().removeSuffix(".")
+        if (command == "go home" && performGlobalAction(GLOBAL_ACTION_HOME)) return "Done."
+        if (command == "go back" && performGlobalAction(GLOBAL_ACTION_BACK)) return "Done."
+        if (command.startsWith("open ")) {
+            val name = command.removePrefix("open ")
+            // Exact app names only, so longer requests still go to the AI.
+            if (openApp(name, exactOnly = true)) return "Opened $name."
+        }
+        return null
     }
 
     private fun labelOf(node: AccessibilityNodeInfo): String {
@@ -192,12 +229,14 @@ class AssistantService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    private fun openApp(name: String): Boolean {
+    private fun openApp(name: String, exactOnly: Boolean = false): Boolean {
         if (name.isBlank()) return false
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = packageManager.queryIntentActivities(launcher, 0)
         val match = apps.firstOrNull { it.loadLabel(packageManager).toString().equals(name, true) }
-            ?: apps.firstOrNull { it.loadLabel(packageManager).toString().contains(name, true) }
+            ?: apps.firstOrNull {
+                !exactOnly && it.loadLabel(packageManager).toString().contains(name, true)
+            }
             ?: return false
         val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -243,11 +282,78 @@ class AssistantService : AccessibilityService() {
         overlay = null
     }
 
-    private fun showWorking(running: AtomicBoolean) {
-        show("Working...", "STOP" to {
+    private fun showWorking(running: AtomicBoolean, message: String = "Working...") {
+        show(message, "STOP" to {
             running.set(false)
             hide()
+            showMic()
         })
+    }
+
+    // The floating mic button. Tap to speak, drag to move.
+    private fun showMic() {
+        if (mic != null) return
+        val windows = getSystemService(WindowManager::class.java)
+        val button = TextView(this).apply {
+            text = "🎤"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setBackgroundResource(android.R.drawable.btn_default)
+            contentDescription = "Speak a command"
+        }
+        val size = (60 * resources.displayMetrics.density).toInt()
+        val params = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = micX
+            y = micY
+        }
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var dragged = false
+        button.setOnClickListener {
+            startActivity(Intent(this, VoiceActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        button.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    micX = params.x
+                    micY = params.y
+                    dragged = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (dragged || Math.hypot(dx.toDouble(), dy.toDouble()) > slop) {
+                        dragged = true
+                        params.x = micX + dx.toInt()
+                        params.y = micY + dy.toInt()
+                        windows.updateViewLayout(view, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    micX = params.x
+                    micY = params.y
+                    if (!dragged) view.performClick()
+                }
+            }
+            true
+        }
+        windows.addView(button, params)
+        mic = button
+    }
+
+    private fun hideMic() {
+        mic?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        mic = null
     }
 
     private fun finish(result: String) {
@@ -255,6 +361,7 @@ class AssistantService : AccessibilityService() {
         show(result, "Close" to {
             speech?.stop()
             hide()
+            showMic()
         })
     }
 
