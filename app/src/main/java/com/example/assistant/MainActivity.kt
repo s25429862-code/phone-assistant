@@ -7,11 +7,15 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.text.InputType
+import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 
 private const val VOICE = 1
@@ -46,6 +50,30 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
 
+        val replyTitle = TextView(this).apply {
+            text = "Answer me with"
+            textSize = 16f
+        }
+        val replies = RadioGroup(this)
+        val saved = prefs.getString("reply", "both")
+        for ((value, name) in listOf("text" to "Text", "speech" to "Speech", "both" to "Both")) {
+            val choice = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = name
+                setOnClickListener { prefs.edit().putString("reply", value).apply() }
+            }
+            replies.addView(choice)
+            if (value == saved) replies.check(choice.id)
+        }
+        val micSwitch = Switch(this).apply {
+            text = "Floating mic button"
+            isChecked = prefs.getBoolean("mic", true)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean("mic", on).apply()
+                AssistantService.instance?.refreshMic()
+            }
+        }
+
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
@@ -54,6 +82,9 @@ class MainActivity : Activity() {
             addView(go)
             addView(speak)
             addView(enable)
+            addView(replyTitle)
+            addView(replies)
+            addView(micSwitch)
             addView(status)
         }
         setContentView(ScrollView(this).apply {

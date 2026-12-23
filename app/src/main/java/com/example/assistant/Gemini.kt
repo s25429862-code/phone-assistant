@@ -9,8 +9,8 @@ import java.util.Date
 import java.util.Locale
 
 object Gemini {
-    // Tried in order. The next one is used if a model is busy.
-    private val MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+    // Smartest first. The next one is used if a model is busy or over its limit.
+    private val MODELS = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
     /** Returns the model's JSON reply, or throws with a readable message. */
     fun ask(key: String, instructions: String, prompt: String): JSONObject {
@@ -23,7 +23,7 @@ object Gemini {
     }
 
     /** Answers a question in plain words. Uses Google Search when the key allows it. */
-    fun chat(key: String, past: List<Pair<String, String>>, question: String): String {
+    fun chat(key: String, past: List<Pair<String, String>>, question: String, memory: String): String {
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.US).format(Date())
         val contents = JSONArray()
         for ((asked, replied) in past) {
@@ -35,7 +35,8 @@ object Gemini {
             .put("systemInstruction", textPart(
                 "You are a voice assistant. Answer in a few short sentences of plain text, " +
                     "because the answer is read aloud. If you are not sure, say so. " +
-                    "You cannot control the phone from here. It is now $now."))
+                    "You cannot control the phone from here. It is now $now.\n" +
+                    "Remembered about the owner:\n$memory"))
             .put("contents", contents)
         val searching = JSONObject(body.toString())
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
