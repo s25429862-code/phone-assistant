@@ -21,8 +21,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: debug-keystore-v1
+          key: debug-keystore-v2
       - run: gradle :app:assembleDebug
+        env:
+          ANDROID_USER_HOME: /home/runner/.android
       - name: Publish the APK as a download
         env:
           GH_TOKEN: ${{ github.token }}
