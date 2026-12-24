@@ -74,6 +74,17 @@ class MainActivity : Activity() {
             }
         }
 
+        val wakeSwitch = Switch(this).apply {
+            text = "Listen for \"Jarvis\""
+            isChecked = prefs.getBoolean("wake", false)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean("wake", on).apply()
+                if (on && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 2)
+            }
+        }
+
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
@@ -85,6 +96,7 @@ class MainActivity : Activity() {
             addView(replyTitle)
             addView(replies)
             addView(micSwitch)
+            addView(wakeSwitch)
             addView(status)
         }
         setContentView(ScrollView(this).apply {
@@ -116,6 +128,7 @@ class MainActivity : Activity() {
     }
 
     private fun listen() {
+        AssistantService.instance?.releaseMic(15_000) // Free the mic for voice input.
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         try {

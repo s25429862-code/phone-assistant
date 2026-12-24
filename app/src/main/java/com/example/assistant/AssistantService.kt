@@ -36,7 +36,8 @@ import kotlin.concurrent.thread
 
 private const val MAX_STEPS = 25
 
-private const val INSTRUCTIONS = """You control an Android phone for its owner.
+private const val INSTRUCTIONS = """You are Jarvis. You control an Android phone for its owner.
+Write the done text in a calm, polite, British butler manner.
 You get the owner's task, the steps already taken and the current screen.
 Reply with ONE JSON object:
 {"thought": "", "action": "...", "id": 0, "text": "", "risky": false}
@@ -88,6 +89,7 @@ class AssistantService : AccessibilityService() {
     private var overlay: View? = null
     private var speech: TextToSpeech? = null
     private var mic: View? = null
+    private var wake: WakeWord? = null
     private var arrow: View? = null
     @Volatile private var target: Rect? = null
     private var micX = 20
@@ -99,7 +101,8 @@ class AssistantService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        speech = TextToSpeech(this) {}
+        speech = TextToSpeech(this) { status -> if (status == TextToSpeech.SUCCESS) britishVoice() }
+        wake = WakeWord(this, { speech?.isSpeaking == true }) { openVoice() }
         showMic()
     }
 
@@ -113,8 +116,28 @@ class AssistantService : AccessibilityService() {
         hide()
         hideMic()
         speech?.shutdown()
+        wake?.close()
         instance = null
         super.onDestroy()
+    }
+
+    /** A lower British male voice, if the phone has one installed. */
+    private fun britishVoice() {
+        val tts = speech ?: return
+        tts.language = Locale.UK
+        val male = listOf("en-gb-x-rjs", "en-gb-x-gbd", "en-gb-x-gbb")
+        val voices = tts.voices ?: emptySet()
+        male.firstNotNullOfOrNull { id -> voices.firstOrNull { it.name == "$id-local" } }
+            ?.let { tts.voice = it }
+        tts.setPitch(0.9f)
+    }
+
+    fun releaseMic(millis: Long = 0) = wake?.pause(millis)
+
+    private fun openVoice() {
+        wake?.pause(2000)
+        speech?.stop()
+        startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     // Facts the owner asked to have remembered. Saved only on this phone.
@@ -506,6 +529,7 @@ class AssistantService : AccessibilityService() {
 
     private fun finish(result: String) {
         val reply = settings().getString("reply", "both")
+        if (reply != "text") wake?.pause(1500) // Don't let it hear itself.
         if (reply != "text") speech?.speak(result, TextToSpeech.QUEUE_FLUSH, null, "result")
         if (reply == "speech") {
             hide()

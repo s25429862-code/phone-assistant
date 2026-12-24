@@ -22,6 +22,14 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: debug-keystore-v2
+      # Offline speech model (Indian English) used to hear "Jarvis".
+      - name: Add the wake word model
+        run: |
+          curl -fsSL -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip
+          unzip -q model.zip
+          mkdir -p app/src/main/assets
+          mv vosk-model-small-en-in-0.4 app/src/main/assets/model
+          echo "en-in-0.4" > app/src/main/assets/model/uuid
       - run: gradle :app:assembleDebug
         env:
           ANDROID_USER_HOME: /home/runner/.android

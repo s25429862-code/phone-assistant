@@ -33,7 +33,7 @@ object Gemini {
         contents.put(textPart(question).put("role", "user"))
         val body = JSONObject()
             .put("systemInstruction", textPart(
-                "You are a voice assistant. Answer in a few short sentences of plain text, " +
+                "You are Jarvis, a voice assistant with a calm, polite, British butler manner. Answer in a few short sentences of plain text, " +
                     "because the answer is read aloud. If you are not sure, say so. " +
                     "You cannot control the phone from here. It is now $now.\n" +
                     "Remembered about the owner:\n$memory"))

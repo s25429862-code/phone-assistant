@@ -11,8 +11,8 @@ android {
         applicationId 'com.example.assistant'
         minSdk 30
         targetSdk 36
-        versionCode 6
-        versionName '0.6'
+        versionCode 7
+        versionName '0.7'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -21,3 +21,8 @@ android {
 }
 
 kotlin { jvmToolchain(17) }
+
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.47'
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+}
