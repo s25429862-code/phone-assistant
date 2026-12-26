@@ -44,7 +44,22 @@ Reply with ONE JSON object:
 In thought, briefly note what the screen shows, whether the last step worked, and what is
 left to do. Then choose the next step. If a step failed or changed nothing, try another way.
 Voice input can mishear words, so go by what the owner most likely meant.
+Use common sense. Fill in obvious details yourself instead of asking, work out what "it" or
+"that" means from the earlier questions, and take the simplest route a person would take.
+Never guess when a wrong guess would send, delete or spend something.
 Use done only when the screen shows the task is finished, or you cannot finish it.
+Long tasks have several parts. Do them one at a time and check each worked before the next.
+To message someone: open the app, find that person (use the app's search if they are not in
+sight), check the name at the top of the chat, type the message, tap send, then check it
+appears in the chat. If you don't know what to say, or more than one person matches, use done
+and ask.
+Names are often misheard or spelt differently. Pick the contact, chat or app whose name is
+closest in sound or spelling to what the owner said. If searching finds nothing, search again
+with just the first three or four letters, or scroll the list. If two are about equally close,
+or the best one is only a weak match, use done and ask which they meant.
+When you tap send or call, put the person's exact name on screen and the message in text,
+so the owner can check them before allowing it. Never make up a message the owner did not ask for. If your last answer was such a
+question, the new task is the owner's reply to it, so carry on with the earlier task.
 Actions:
 open_app (text = app name), tap (id), type (id, text), enter (id), scroll_down (id), scroll_up (id),
 back, home, wait,
@@ -167,6 +182,11 @@ class AssistantService : AccessibilityService() {
 
     private fun loop(key: String, task: String, running: AtomicBoolean): String {
         val history = mutableListOf<String>()
+        // Sums are answered at once, without the AI.
+        Maths.answer(task)?.let {
+            remember(task, it)
+            return it
+        }
         Thread.sleep(400) // Let our own screen get out of the way.
         settle()
         quickAction(task)?.let { return it }
@@ -185,7 +205,7 @@ class AssistantService : AccessibilityService() {
             val step = Gemini.ask(key, INSTRUCTIONS,
                 "Now: ${SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())}\n" +
                     "Remembered about the owner:\n${memory()}\n" +
-                    "Earlier questions from the owner:\n${synchronized(chat) { chat.joinToString("\n") { it.first } }}\n" +
+                    "Earlier questions and your answers:\n${synchronized(chat) { chat.joinToString("\n") { "${it.first} -> ${it.second.take(150)}" } }}\n" +
                     "Task: $task\nSteps so far:\n${history.joinToString("\n")}\n" +
                     "Current app: $app\nScreen:\n${screen.take(14000)}")
             if (!running.get()) return "Stopped."
@@ -194,7 +214,11 @@ class AssistantService : AccessibilityService() {
             val text = step.optString("text")
             val node = nodes.getOrNull(step.optInt("id", -1))
             if (action == "ask") return answer(key, task)
-            if (action == "done") return text.ifEmpty { "Done." }
+            if (action == "done") {
+                val result = text.ifEmpty { "Done." }
+                remember(task, result)
+                return result
+            }
 
             if (action == "point") {
                 if (node == null) return "I couldn't find that on this screen."
@@ -222,11 +246,14 @@ class AssistantService : AccessibilityService() {
     private fun answer(key: String, question: String): String {
         val past = synchronized(chat) { chat.toList() }
         val reply = Gemini.chat(key, past, question, memory())
-        synchronized(chat) {
-            chat.add(question to reply)
-            while (chat.size > 6) chat.removeAt(0)
-        }
+        remember(question, reply)
         return reply
+    }
+
+    /** Keeps the last few questions and answers. */
+    private fun remember(question: String, reply: String) = synchronized(chat) {
+        chat.add(question to reply)
+        while (chat.size > 6) chat.removeAt(0)
     }
 
     /** Waits until the screen stops changing, up to 2 seconds. */
@@ -239,7 +266,7 @@ class AssistantService : AccessibilityService() {
 
     /** Simple commands run at once, without asking the AI. */
     private fun quickAction(task: String): String? {
-        val command = task.trim().lowercase().removeSuffix(".")
+        val command = Commands.simplify(task)
         if (command == "forget everything") {
             saveMemory("")
             chat.clear()
@@ -257,6 +284,9 @@ class AssistantService : AccessibilityService() {
             val name = command.removePrefix("open ")
             // Exact app names only, so longer requests still go to the AI.
             if (openApp(name, exactOnly = true)) return "Opened $name."
+            // "open the youtube app" also means YouTube.
+            val short = name.removePrefix("the ").removeSuffix(" app")
+            if (short != name && openApp(short, exactOnly = true)) return "Opened $short."
         }
         return null
     }

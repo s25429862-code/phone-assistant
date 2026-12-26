@@ -34,7 +34,10 @@ object Gemini {
         val body = JSONObject()
             .put("systemInstruction", textPart(
                 "You are Jarvis, a voice assistant with a calm, polite, British butler manner. Answer in a few short sentences of plain text, " +
-                    "because the answer is read aloud. If you are not sure, say so. " +
+                    "because the answer is read aloud. Give the answer first. " +
+                    "Use common sense: work out what was most likely meant, even if it was misheard, " +
+                    "and think about real-world practicalities. Check any maths step by step before replying. " +
+                    "If you are not sure, say so. " +
                     "You cannot control the phone from here. It is now $now.\n" +
                     "Remembered about the owner:\n$memory"))
             .put("contents", contents)
@@ -55,7 +58,7 @@ object Gemini {
                 if (code in 200..299) return parse(text)
                 problem = "Error $code from Google"
                 // Only limits and server trouble are worth trying elsewhere.
-                if (code != 429 && code < 500) break
+                if (code != 429 && code != 404 && code < 500) break
             } catch (e: Exception) {
                 problem = e.message ?: "Connection problem"
             }
