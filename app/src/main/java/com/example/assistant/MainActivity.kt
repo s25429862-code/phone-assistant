@@ -35,7 +35,6 @@ private val WHITE = Color.rgb(235, 245, 255)
 private val GREY = Color.rgb(140, 160, 182)
 
 class MainActivity : Activity() {
-    private lateinit var keyBox: EditText
     private lateinit var commandBox: EditText
     private lateinit var greeting: TextView
     private lateinit var status: TextView
@@ -189,34 +188,34 @@ class MainActivity : Activity() {
             addView(label("Only while the screen is on", 12f, GREY).apply { setPadding(0, 0, 0, px(8)) })
         }
 
-        // The key is typed on the phone and saved only there, as soon as it is entered.
-        keyBox = field("Paste your Gemini API key").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.getString("key", ""))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    // An emptied box keeps the old key until a new one is typed.
-                    val key = s.toString().trim()
-                    if (key.isNotEmpty()) prefs.edit().putString("key", key).apply()
-                }
-            })
+        // Keys are typed on the phone and saved only there, as soon as they are entered.
+        val keyCards = AI.PROVIDERS.map { keyCard(it) }
+
+        val providers = card(28).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(4), px(4), px(4), px(4))
         }
-        val change = label("Change", 13f, CYAN).apply {
-            setPadding(px(12), px(12), 0, px(12))
-            setOnClickListener {
-                keyBox.setText("")
-                keyBox.requestFocus()
-                getSystemService(InputMethodManager::class.java).showSoftInput(keyBox, 0)
+        val names = AI.PROVIDERS.map { provider ->
+            provider.id to label(provider.label, 15f).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, px(10), 0, px(10))
             }
         }
-        val keyCard = card().apply {
-            addView(row().apply {
-                addView(keyBox, rest())
-                addView(change)
-            })
+        fun markProvider() {
+            val saved = prefs.getString("provider", "gemini")
+            for ((id, choice) in names) {
+                choice.background = if (id == saved) shape(BLUE, 24) else null
+                choice.isSelected = id == saved
+            }
         }
+        for ((id, choice) in names) {
+            choice.setOnClickListener {
+                prefs.edit().putString("provider", id).apply()
+                markProvider()
+            }
+            providers.addView(choice, rest())
+        }
+        markProvider()
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,8 +232,10 @@ class MainActivity : Activity() {
             addView(replies)
             addView(heading("LISTENING"))
             addView(switches)
-            addView(heading("GEMINI KEY"))
-            addView(keyCard)
+            addView(heading("TRY THIS AI FIRST"))
+            addView(providers)
+            addView(heading("AI KEYS (ONE IS ENOUGH)"))
+            for (keyCard in keyCards) addView(keyCard, wide(8))
         }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(BACK)
@@ -246,6 +247,35 @@ class MainActivity : Activity() {
                 insets
             }
         })
+    }
+
+    private fun keyCard(provider: AI.Provider): LinearLayout {
+        val box = field("Paste your ${provider.label} API key").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString(provider.keyName, ""))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    // Saved even when empty, so a key can be removed.
+                    prefs.edit().putString(provider.keyName, s.toString().trim()).apply()
+                }
+            })
+        }
+        val clear = label("Clear", 13f, CYAN).apply {
+            setPadding(px(12), px(12), 0, px(12))
+            setOnClickListener {
+                box.setText("")
+                box.requestFocus()
+                getSystemService(InputMethodManager::class.java).showSoftInput(box, 0)
+            }
+        }
+        return card().apply {
+            addView(row().apply {
+                addView(box, rest())
+                addView(clear)
+            })
+        }
     }
 
     override fun onResume() {
@@ -268,14 +298,13 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
-        val key = prefs.getString("key", "") ?: ""
         val task = commandBox.text.toString().trim()
         val service = AssistantService.instance
         status.text = when {
-            key.isEmpty() || task.isEmpty() -> "Add your key and a command."
+            !AI.hasKey(prefs) || task.isEmpty() -> "Add your key and a command."
             service == null -> "Turn on screen control first."
             else -> {
-                service.run(key, task)
+                service.run(task)
                 // Go back to whatever was on screen before this app.
                 moveTaskToBack(true)
                 ""

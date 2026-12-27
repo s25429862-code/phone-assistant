@@ -166,11 +166,10 @@ class VoiceActivity : Activity(), RecognitionListener {
             return
         }
         finish()
-        val key = getSharedPreferences("settings", MODE_PRIVATE).getString("key", "") ?: ""
-        if (key.isEmpty()) {
+        if (!AI.hasKey(getSharedPreferences("settings", MODE_PRIVATE))) {
             Toast.makeText(this, "Open Jarvis and add your key first.", Toast.LENGTH_LONG).show()
         } else {
-            AssistantService.instance?.run(key, heard)
+            AssistantService.instance?.run(heard)
         }
     }
 

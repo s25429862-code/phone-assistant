@@ -161,7 +161,7 @@ class AssistantService : AccessibilityService() {
     private fun saveMemory(facts: String) =
         getSharedPreferences("settings", MODE_PRIVATE).edit().putString("memory", facts).apply()
 
-    fun run(key: String, task: String) {
+    fun run(task: String) {
         current?.set(false)
         val running = AtomicBoolean(true)
         current = running
@@ -172,7 +172,7 @@ class AssistantService : AccessibilityService() {
         showWorking(running, "Heard: $task")
         thread {
             val result = try {
-                loop(key, task, running)
+                loop(task, running)
             } catch (e: Exception) {
                 "Stopped: ${e.message}"
             }
@@ -180,7 +180,7 @@ class AssistantService : AccessibilityService() {
         }
     }
 
-    private fun loop(key: String, task: String, running: AtomicBoolean): String {
+    private fun loop(task: String, running: AtomicBoolean): String {
         val history = mutableListOf<String>()
         // Sums are answered at once, without the AI.
         Maths.answer(task)?.let {
@@ -196,24 +196,25 @@ class AssistantService : AccessibilityService() {
             val app = root?.packageName?.toString() ?: "unknown"
             if (BLOCKED.any { app.contains(it, ignoreCase = true) })
                 // The screen is not read here. Only the owner's own words are sent.
-                return answer(key, task)
+                return answer(task)
 
             val nodes = mutableListOf<AccessibilityNodeInfo>()
             val screen = StringBuilder()
             if (root != null) describe(root, nodes, screen)
 
-            val step = Gemini.ask(key, INSTRUCTIONS,
+            val step = AI.ask(settings(), INSTRUCTIONS) { limit ->
                 "Now: ${SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())}\n" +
                     "Remembered about the owner:\n${memory()}\n" +
                     "Earlier questions and your answers:\n${synchronized(chat) { chat.joinToString("\n") { "${it.first} -> ${it.second.take(150)}" } }}\n" +
                     "Task: $task\nSteps so far:\n${history.joinToString("\n")}\n" +
-                    "Current app: $app\nScreen:\n${screen.take(14000)}")
+                    "Current app: $app\nScreen:\n${screen.take(limit)}"
+            }
             if (!running.get()) return "Stopped."
 
             val action = step.optString("action")
             val text = step.optString("text")
             val node = nodes.getOrNull(step.optInt("id", -1))
-            if (action == "ask") return answer(key, task)
+            if (action == "ask") return answer(task)
             if (action == "done") {
                 val result = text.ifEmpty { "Done." }
                 remember(task, result)
@@ -243,9 +244,9 @@ class AssistantService : AccessibilityService() {
         return "I stopped after $MAX_STEPS steps. Try a smaller task."
     }
 
-    private fun answer(key: String, question: String): String {
+    private fun answer(question: String): String {
         val past = synchronized(chat) { chat.toList() }
-        val reply = Gemini.chat(key, past, question, memory())
+        val reply = AI.chat(settings(), past, question, memory())
         remember(question, reply)
         return reply
     }
